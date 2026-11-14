@@ -1,54 +1,322 @@
 import numpy as np
 import matplotlib.pyplot as plt
+import seaborn as sns
 
 
-def create_spider_plot(data, nfl_id, component_names):
-    # Extract the player's scores for the first 7 components
-    pca_scores = data.set_index("nfl_id")
-    player_name = nfl_id
-    player_data = pca_scores.loc[nfl_id, component_names]
+def plot_player_radar(
+    trait_df,
+    nfl_id,
+    title=None,
+    color="#1f77b4",
+    fill_alpha=0.25,
+):
+    """
+    Plot all trait columns for a single player.
 
-    # Get all values for scaling
-    all_values = pca_scores[component_names].values.flatten()
-    
-    # Find the minimum value across all players and components
-    min_value = np.min(all_values)
-    max_value = np.max(all_values)
-    
-    # Rescale all values so minimum is 0
-    scaled_values = player_data - min_value
+    Parameters
+    ----------
+    trait_df : pd.DataFrame
+        Must contain nfl_id and trait columns.
+    nfl_id : int or str
+    """
 
-    # Rescale all values to range from 0 to 1
-    if max_value != min_value:  # Avoid division by zero
-        scaled_values = (player_data - min_value) / (max_value - min_value)
-    else:
-        scaled_values = player_data - min_value  # All values are the same
-    
-    # Prepare data for plotting
-    angles = np.linspace(0, 2 * np.pi, len(component_names), endpoint=False)
-    
-    # Close the loop
-    values = np.concatenate((scaled_values, [scaled_values.iloc[0]]))
-    angles = np.concatenate((angles, [angles[0]]))
-    
-    # Create the plot
-    fig, ax = plt.subplots(figsize=(8, 8), subplot_kw=dict(projection='polar'))
-    
-    # Plot the data
-    ax.plot(angles, values, 'o-', linewidth=2, label=player_name)
-    ax.fill(angles, values, alpha=0.25)
-    
-    # Set the labels
+    row = trait_df.loc[
+        trait_df["nfl_id"] == nfl_id
+    ]
+
+    if len(row) == 0:
+        raise ValueError(
+            f"nfl_id {nfl_id} not found"
+        )
+
+    row = row.iloc[0]
+
+    trait_cols = [
+        c for c in trait_df.columns
+        if c != "nfl_id"
+    ]
+
+    values = row[trait_cols].values.astype(float)
+
+    n = len(trait_cols)
+
+    angles = np.linspace(
+        0,
+        2*np.pi,
+        n,
+        endpoint=False
+    )
+
+    angles = np.concatenate(
+        [angles, [angles[0]]]
+    )
+
+    values = np.concatenate(
+        [values, [values[0]]]
+    )
+
+    fig, ax = plt.subplots(
+        figsize=(8, 8),
+        subplot_kw={"polar": True}
+    )
+
+    ax.plot(
+        angles,
+        values,
+        linewidth=2,
+        color=color
+    )
+
+    ax.fill(
+        angles,
+        values,
+        alpha=fill_alpha,
+        color=color
+    )
+
     ax.set_xticks(angles[:-1])
-    ax.set_xticklabels(component_names)
+
+    ax.set_xticklabels(
+        [c.replace("_", "\n") for c in trait_cols]
+    )
+
+    max_abs = np.ceil(
+        np.abs(values).max()
+    )
+
+    max_abs = max(2, max_abs)
+
+    ax.set_ylim(
+        -max_abs,
+        max_abs
+        )
+    
+    # remove radial labels
+    ax.set_yticklabels([])
+
+
+    ax.set_title(
+        title or f"Player {nfl_id}",
+        pad=20
+    )
+
+    plt.tight_layout()
+
+    return ax
+
+
+def compare_players_radar(
+    trait_df,
+    nfl_ids,
+    labels=None,
+    title=None
+):
+    """
+    Compare multiple players on radar chart.
+
+    Parameters
+    ----------
+    trait_df : pd.DataFrame
+
+    nfl_ids : list
+
+    labels : dict
+        Example:
+        {
+            123:'Jefferson',
+            456:'Chase'
+        }
+    """
+
+    trait_cols = [
+        c for c in trait_df.columns
+        if c != "nfl_id"
+    ]
+
+    n_traits = len(trait_cols)
+
+    angles = np.linspace(
+        0,
+        2*np.pi,
+        n_traits,
+        endpoint=False
+    )
+
+    angles = np.concatenate(
+        [angles, [angles[0]]]
+    )
+
+    fig, ax = plt.subplots(
+        figsize=(9, 9),
+        subplot_kw={"polar": True}
+    )
+
+    for nfl_id in nfl_ids:
+
+        row = trait_df.loc[
+            trait_df["nfl_id"] == nfl_id
+        ]
+
+        if len(row) == 0:
+            continue
+
+        values = (
+            row.iloc[0][trait_cols]
+            .astype(float)
+            .values
+        )
+
+        values = np.concatenate(
+            [values, [values[0]]]
+        )
+
+        player_label = (
+            labels.get(nfl_id, str(nfl_id))
+            if labels
+            else str(nfl_id)
+        )
+
+        ax.plot(
+            angles,
+            values,
+            linewidth=2,
+            label=player_label
+        )
+
+        ax.fill(
+            angles,
+            values,
+            alpha=0.08
+        )
+
+    ax.set_xticks(angles[:-1])
+
+    ax.set_xticklabels(
+        [c.replace("_", "\n") for c in trait_cols]
+    )
+
+    # ax.set_yticks([])
     ax.set_yticklabels([])
     
-    # Set radial limits (add some padding)
-    max_value = np.max(values)
-    ax.set_ylim(0, 1.1)
-        
-    # Add title
-    plt.title(f'PCA Components for {player_name}', size=16, pad=20)
-    
-    # Show the plot
-    plt.show()
+    ax.legend(
+        bbox_to_anchor=(1.25, 1.1)
+    )
+
+    if title:
+        ax.set_title(title)
+
+    plt.tight_layout()
+
+    return ax
+
+
+def plot_trait_pairplot(
+    trait_df,
+    cluster_col=None,
+    nfl_id_col="nfl_id",
+    sample=None,
+    diag_kind="kde",
+    height=2.5,
+):
+    """
+    Pairplot of traits.
+
+    Parameters
+    ----------
+    trait_df : pd.DataFrame
+        DataFrame containing traits.
+
+    cluster_col : str or None
+        Column containing cluster labels.
+
+    nfl_id_col : str
+        Identifier column to exclude.
+
+    sample : int or None
+        Random sample size.
+
+    diag_kind : str
+        'kde' or 'hist'
+
+    height : float
+    """
+
+    df = trait_df.copy()
+
+    if sample is not None and len(df) > sample:
+        df = df.sample(sample, random_state=42)
+
+    exclude = {nfl_id_col}
+    if cluster_col is not None:
+        exclude.add(cluster_col)
+
+    trait_cols = [
+        c for c in df.columns
+        if c not in exclude
+    ]
+
+    plot_df = df[trait_cols].copy()
+
+    if cluster_col is not None:
+        plot_df[cluster_col] = df[cluster_col]
+
+        g = sns.pairplot(
+            plot_df,
+            vars=trait_cols,
+            hue=cluster_col,
+            diag_kind=diag_kind,
+            corner=True,
+            height=height,
+            plot_kws={"alpha": 0.7, "s": 40},
+        )
+    else:
+
+        g = sns.pairplot(
+            plot_df,
+            vars=trait_cols,
+            diag_kind=diag_kind,
+            corner=True,
+            height=height,
+            plot_kws={"alpha": 0.7, "s": 40},
+        )
+
+    g.fig.suptitle(
+        "Trait Pairplot",
+        y=1.02
+    )
+
+    return g
+
+
+def plot_gmm_selection(results):
+
+    fig, ax = plt.subplots(
+        figsize=(7, 4)
+    )
+
+    results["bic"].plot(
+        marker="o",
+        label="BIC",
+        ax=ax
+    )
+
+    results["aic"].plot(
+        marker="s",
+        label="AIC",
+        ax=ax
+    )
+
+    ax.axvline(
+        results["best_k"],
+        color="red",
+        ls="--",
+        label=f"Best K={results['best_k']}"
+    )
+
+    ax.set_xlabel("Number of Components")
+    ax.set_ylabel("Score")
+    ax.legend()
+
+    plt.tight_layout()
+
+    return ax

@@ -70,7 +70,7 @@ def aggregate_drills(data, correlation_threshold=0.9, verbose=True):
     return stats_df
 
 
-def get_pca_components(data, correlation_threshold=0.9, variance_ratio=0.8, verbose=True):
+def get_pca_components(data, correlation_threshold=0.99, variance_ratio=0.8, verbose=True):
 
     proc_pipe = Pipeline([("impute", tml.DfImputer(strategy="median")),
                       ('corr_filter', CorrelationFilter(threshold=correlation_threshold)),

@@ -12,8 +12,8 @@ def widen_data(data):
     tmp.columns = [f'{col[1]}_{col[0]}' if col[1] != '' else col[0] for col in tmp.columns]
     tmp = tmp.reset_index()
     column_nan_percentage = (tmp.isnull().sum() / len(tmp)) * 100
-    columns_with_70_percent_data = column_nan_percentage[column_nan_percentage <= 20].index.tolist()
-    return tmp[columns_with_70_percent_data]
+    columns_with_80_percent_data = column_nan_percentage[column_nan_percentage <= 20].index.tolist()
+    return tmp[columns_with_80_percent_data]
 
 
 def preprocess(data):

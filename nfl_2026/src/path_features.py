@@ -8,17 +8,25 @@ def extract_path_features(attempt_df):
 
     dt = 0.1
 
-    actual_distance = df["dis"].sum()
+    dx = np.diff(df["x"].values)
+    dy = np.diff(df["y"].values)
+    
+    actual_distance = np.sum(
+        np.sqrt(dx**2 + dy**2)
+    )
 
     displacement = np.sqrt(
         (df["x"].iloc[-1] - df["x"].iloc[0])**2 +
         (df["y"].iloc[-1] - df["y"].iloc[0])**2
         )
 
-    efficiency = displacement / actual_distance
+    efficiency = (
+        displacement / actual_distance
+        if actual_distance > 0
+        else np.nan
+    )
 
     eccess_distance = actual_distance - displacement
-
 
     # Curvature
 
@@ -27,7 +35,15 @@ def extract_path_features(attempt_df):
     ddx = np.gradient(dx, dt)
     ddy = np.gradient(dy, dt)
 
-    kappa = abs(dx * ddy - ddx * dy) / ( dx**2 + dy**2)**(3/2)
+    eps = 1e-6
+
+    speed_sq = dx**2 + dy**2
+    
+    kappa = (
+        np.abs(dx * ddy - ddx * dy)
+        /
+        np.maximum(speed_sq, eps)**1.5
+    )
     mean_curvature = np.mean(kappa)
     max_curvature = np.max(kappa)
     std_curvature = np.std(kappa)
