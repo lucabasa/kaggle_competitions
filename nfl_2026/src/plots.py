@@ -7,8 +7,11 @@ def plot_player_radar(
     trait_df,
     nfl_id,
     title=None,
-    color="#1f77b4",
-    fill_alpha=0.25,
+    color="#003369",
+    fill_alpha=0.95,
+    num_ticks=5,
+    fixed_range=None,
+    ax=None,
 ):
     """
     Plot all trait columns for a single player.
@@ -55,10 +58,11 @@ def plot_player_radar(
         [values, [values[0]]]
     )
 
-    fig, ax = plt.subplots(
-        figsize=(8, 8),
-        subplot_kw={"polar": True}
-    )
+    if ax is None:
+        fig, ax = plt.subplots(
+            figsize=(8, 8),
+            subplot_kw={"polar": True}
+        )
 
     ax.plot(
         angles,
@@ -75,21 +79,31 @@ def plot_player_radar(
     )
 
     ax.set_xticks(angles[:-1])
-
     ax.set_xticklabels(
         [c.replace("_", "\n") for c in trait_cols]
     )
 
-    max_abs = np.ceil(
-        np.abs(values).max()
-    )
+    for label, angle in zip(ax.get_xticklabels(), angles[:-1]):
+        angle_deg = np.degrees(angle)
+
+        if 90 < angle_deg < 270:
+            label.set_horizontalalignment("right")
+        else:
+            label.set_horizontalalignment("left")
+
+        max_abs = np.ceil(
+            np.abs(values).max()
+        )
 
     max_abs = max(2, max_abs)
 
-    ax.set_ylim(
-        -max_abs,
-        max_abs
-        )
+    if fixed_range is not None:
+        rmin, rmax = fixed_range
+    else:
+        rmax = max(2, np.ceil(np.abs(values).max()))
+        rmin = -rmax
+
+    ax.set_ylim(rmin * 1.15, rmax * 1.15)
     
     # remove radial labels
     ax.set_yticklabels([])
@@ -97,10 +111,17 @@ def plot_player_radar(
 
     ax.set_title(
         title or f"Player {nfl_id}",
-        pad=20
+        pad=40
     )
 
-    plt.tight_layout()
+    ax.yaxis.set_major_locator(plt.MaxNLocator(num_ticks))
+
+    # fig.subplots_adjust(
+    #     left=0.15,
+    #     right=0.85,
+    #     bottom=0.15,
+    #     top=0.85
+    # )
 
     return ax
 
@@ -268,6 +289,7 @@ def plot_trait_pairplot(
             corner=True,
             height=height,
             plot_kws={"alpha": 0.7, "s": 40},
+            palette="tab10"
         )
     else:
 

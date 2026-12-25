@@ -134,3 +134,24 @@ def compute_role_traits(
     traits["nfl_id"] = nfl_ids
 
     return traits
+
+
+def check_traits(pca, traits):
+    tmp = pd.merge(pca, traits, on="nfl_id")
+    
+    corr = tmp.corr()
+    
+    pca_cols = [c for c in corr.columns if c.startswith("pca_")]
+    
+    for trait in traits.columns:
+        if trait == "nfl_id":
+            continue
+    
+        print(f"\n{trait}")
+    
+        print(
+            corr.loc[pca_cols, trait]
+            .sort_values(key=lambda s: s.abs(), ascending=False)
+            .head(3)
+        )
+        

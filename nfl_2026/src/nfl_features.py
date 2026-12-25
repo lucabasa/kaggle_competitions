@@ -31,13 +31,17 @@ def extract_episode(
     tracking_df,
     start_event,
     end_events,
+    max_seconds=None,
 ):
     """
-    Extract rows between start event and first
-    occurrence of any end event for one player/play.
+    Extract rows between start event and first occurrence
+    of any end event.
+
+    Optionally truncate the episode after max_seconds
+    from the start event.
     """
 
-    df = tracking_df.sort_values("time")
+    df = tracking_df.sort_values("time").reset_index(drop=True)
 
     start_idx = df.index[df["event"] == start_event]
 
@@ -45,6 +49,8 @@ def extract_episode(
         return None
 
     start_idx = start_idx[0]
+
+    start_time = df.loc[start_idx, "time"]
 
     after = df.loc[start_idx:]
 
@@ -57,7 +63,19 @@ def extract_episode(
 
     end_idx = end_candidates[0]
 
-    return df.loc[start_idx:end_idx].copy()
+    episode = df.loc[start_idx:end_idx].copy()
+
+    if max_seconds is not None:
+        cutoff_time = start_time + pd.Timedelta(seconds=max_seconds)
+
+        episode = episode[
+            episode["time"] <= cutoff_time
+        ].copy()
+
+        if len(episode) == 0:
+            return None
+
+    return episode
 
 
 def add_season_number(episodes, players):
@@ -84,8 +102,25 @@ def split_by_season_n(episodes):
 def build_wr_episodes(
     tracking,
     plays,
+    max_seconds=None,
     verbose=True
 ):
+    """
+    Extract WR route-running episodes.
+
+    Parameters
+    ----------
+    tracking : pd.DataFrame
+    plays : pd.DataFrame
+    max_seconds : float or None
+        Truncate episodes to the first N seconds
+        after ball snap.
+    verbose : bool
+
+    Returns
+    -------
+    pd.DataFrame
+    """
 
     wr_positions = [
         "WR",
@@ -102,10 +137,12 @@ def build_wr_episodes(
     merge_cols = [
         "game_id",
         "play_id",
-        "nfl_id"
+        "nfl_id",
     ]
 
-    for key, play_df in tracking.groupby(merge_cols):
+    for key, play_df in tracking.groupby(
+        merge_cols
+    ):
 
         game_id, play_id, nfl_id = key
 
@@ -120,7 +157,10 @@ def build_wr_episodes(
         if len(meta) == 0:
             continue
 
-        route = meta["route_ran"].iloc[0]
+        route = (
+            meta["route_ran"]
+            .iloc[0]
+        )
 
         if pd.isna(route):
             continue
@@ -130,14 +170,33 @@ def build_wr_episodes(
             start_event="ball_snap",
             end_events=[
                 "pass_forward",
-                "pass_arrived"
-            ]
+                "pass_arrived",
+            ],
+            max_seconds=max_seconds,
         )
 
         if episode is None:
             continue
 
+        duration = (
+            episode["time"].max()
+            - episode["time"].min()
+        )
+
+        if isinstance(
+            duration,
+            pd.Timedelta
+        ):
+            duration = (
+                duration.total_seconds()
+            )
+
+        episode[
+            "episode_duration"
+        ] = duration
+
         episode["route_ran"] = route
+
         episode["context"] = (
             ROUTE_FAMILY.get(
                 route,
@@ -145,12 +204,48 @@ def build_wr_episodes(
             )
         )
 
-        episodes.append(episode)
+        episodes.append(
+            episode
+        )
 
-    res = pd.concat(episodes, ignore_index=True)
+    if len(episodes) == 0:
+        return pd.DataFrame()
+
+    res = pd.concat(
+        episodes,
+        ignore_index=True
+    )
 
     if verbose:
-        print(res["context"].value_counts(dropna=False))
+
+        print(
+            "\nContext distribution"
+        )
+
+        print(
+            res["context"]
+            .value_counts(
+                dropna=False
+            )
+        )
+
+        print(
+            "\nEpisode duration summary"
+        )
+
+        print(
+            res.groupby(
+                [
+                    "game_id",
+                    "play_id",
+                    "nfl_id",
+                ]
+            )[
+                "episode_duration"
+            ]
+            .first()
+            .describe()
+        )
 
     return res
 
@@ -158,8 +253,25 @@ def build_wr_episodes(
 def build_db_episodes(
     tracking,
     plays,
+    max_seconds=None,
     verbose=True
 ):
+    """
+    Extract DB coverage episodes.
+
+    Parameters
+    ----------
+    tracking : pd.DataFrame
+    plays : pd.DataFrame
+    max_seconds : float or None
+        Truncate episodes to the first N seconds
+        after ball snap.
+    verbose : bool
+
+    Returns
+    -------
+    pd.DataFrame
+    """
 
     db_positions = [
         "CB",
@@ -176,7 +288,7 @@ def build_db_episodes(
     episodes = []
 
     for key, play_df in tracking.groupby(
-        ["game_id","play_id","nfl_id"]
+        ["game_id", "play_id", "nfl_id"]
     ):
 
         meta = db_plays.loc[
@@ -192,15 +304,33 @@ def build_db_episodes(
 
         episode = extract_episode(
             play_df,
-            "ball_snap",
-            [
+            start_event="ball_snap",
+            end_events=[
                 "pass_forward",
-                "pass_arrived"
-            ]
+                "pass_arrived",
+            ],
+            max_seconds=max_seconds,
         )
 
         if episode is None:
             continue
+
+        duration = (
+            episode["time"].max()
+            - episode["time"].min()
+        )
+
+        if isinstance(
+            duration,
+            pd.Timedelta
+        ):
+            duration = (
+                duration.total_seconds()
+            )
+
+        episode[
+            "episode_duration"
+        ] = duration
 
         coverage = meta[
             "team_coverage_man_zone"
@@ -208,14 +338,52 @@ def build_db_episodes(
 
         episode["context"] = coverage
 
-        episodes.append(episode)
+        episodes.append(
+            episode
+        )
 
-    res = pd.concat(episodes, ignore_index=True)
+    if len(episodes) == 0:
+        return pd.DataFrame()
 
-    res = res.dropna(subset=["context"])
-    
+    res = pd.concat(
+        episodes,
+        ignore_index=True
+    )
+
+    res = res.dropna(
+        subset=["context"]
+    )
+
     if verbose:
-        print(res["context"].value_counts(dropna=False))
+
+        print(
+            "\nContext distribution"
+        )
+
+        print(
+            res["context"]
+            .value_counts(
+                dropna=False
+            )
+        )
+
+        print(
+            "\nEpisode duration summary"
+        )
+
+        print(
+            res.groupby(
+                [
+                    "game_id",
+                    "play_id",
+                    "nfl_id"
+                ]
+            )[
+                "episode_duration"
+            ]
+            .first()
+            .describe()
+        )
 
     return res
 
@@ -223,8 +391,25 @@ def build_db_episodes(
 def build_ol_episodes(
     tracking,
     plays,
+    max_seconds=None,
     verbose=True
 ):
+    """
+    Extract OL pass-protection episodes.
+
+    Parameters
+    ----------
+    tracking : pd.DataFrame
+    plays : pd.DataFrame
+    max_seconds : float or None
+        Truncate episodes to the first N seconds
+        after ball snap.
+    verbose : bool
+
+    Returns
+    -------
+    pd.DataFrame
+    """
 
     ol_pos = [
         "T",
@@ -235,9 +420,9 @@ def build_ol_episodes(
     ]
 
     plays_ol = plays[
-        plays["lined_up_position"]
-        .isin(ol_pos)
+        plays["lined_up_position"].isin(ol_pos)
     ]
+
     plays_ol = plays_ol[
         plays_ol["pressure_allowed"].notna()
     ]
@@ -245,7 +430,7 @@ def build_ol_episodes(
     episodes = []
 
     for key, play_df in tracking.groupby(
-        ["game_id","play_id","nfl_id"]
+        ["game_id", "play_id", "nfl_id"]
     ):
 
         meta = plays_ol.loc[
@@ -261,31 +446,63 @@ def build_ol_episodes(
 
         episode = extract_episode(
             play_df,
-            "ball_snap",
-            [
+            start_event="ball_snap",
+            end_events=[
                 "pass_forward",
                 "qb_sack",
-            ]
+            ],
+            max_seconds=max_seconds
         )
 
         if episode is None:
             continue
 
+        duration = (
+            episode["time"].max()
+            - episode["time"].min()
+        )
+
+        if isinstance(duration, pd.Timedelta):
+            duration = duration.total_seconds()
+
+        episode["episode_duration"] = duration
+
         episode["context"] = (
-            meta["pressure_allowed"]
-            .iloc[0]
+            "pressure"
+            if meta["pressure_allowed"].iloc[0]
+            else "clean"
         )
 
-        episodes.append(
-            episode
-        )
+        episodes.append(episode)
 
-    res = pd.concat(episodes, ignore_index=True)
-    
-    res["context"] = res["context"].map({False: "clean", True: "pressure"})
-    
+    if len(episodes) == 0:
+        return pd.DataFrame()
+
+    res = pd.concat(
+        episodes,
+        ignore_index=True
+    )
+
     if verbose:
-        print(res["context"].value_counts(dropna=False))
+
+        print(
+            "\nContext distribution"
+        )
+        print(
+            res["context"]
+            .value_counts(dropna=False)
+        )
+
+        print(
+            "\nEpisode duration summary"
+        )
+        print(
+            res.groupby(
+                ["game_id", "play_id", "nfl_id"]
+            )["episode_duration"]
+            .first()
+            .describe()
+        )
 
     return res
 
@@ -293,8 +510,25 @@ def build_ol_episodes(
 def build_dl_episodes(
     tracking,
     plays,
+    max_seconds=None,
     verbose=True
 ):
+    """
+    Extract DL pass-rush episodes.
+
+    Parameters
+    ----------
+    tracking : pd.DataFrame
+    plays : pd.DataFrame
+    max_seconds : float or None
+        Truncate episodes to the first N seconds
+        after ball snap.
+    verbose : bool
+
+    Returns
+    -------
+    pd.DataFrame
+    """
 
     dl_pos = [
         "EDGE",
@@ -309,7 +543,7 @@ def build_dl_episodes(
     episodes = []
 
     for key, play_df in tracking.groupby(
-        ["game_id","play_id","nfl_id"]
+        ["game_id", "play_id", "nfl_id"]
     ):
 
         meta = dl_plays.loc[
@@ -325,26 +559,80 @@ def build_dl_episodes(
 
         episode = extract_episode(
             play_df,
-            "ball_snap",
-            [
+            start_event="ball_snap",
+            end_events=[
                 "pass_forward",
                 "qb_sack",
-            ]
+            ],
+            max_seconds=max_seconds,
         )
 
         if episode is None:
             continue
 
+        duration = (
+            episode["time"].max()
+            - episode["time"].min()
+        )
+
+        if isinstance(
+            duration,
+            pd.Timedelta
+        ):
+            duration = (
+                duration.total_seconds()
+            )
+
+        episode[
+            "episode_duration"
+        ] = duration
+
+        # keep generic so future contexts
+        # can easily be added
         episode["context"] = "play"
-        
+
         episodes.append(
             episode
         )
 
-    res = pd.concat(episodes, ignore_index=True)
-    
+    if len(episodes) == 0:
+        return pd.DataFrame()
+
+    res = pd.concat(
+        episodes,
+        ignore_index=True
+    )
+
     if verbose:
-        print(res["context"].value_counts(dropna=False))
+
+        print(
+            "\nContext distribution"
+        )
+
+        print(
+            res["context"]
+            .value_counts(
+                dropna=False
+            )
+        )
+
+        print(
+            "\nEpisode duration summary"
+        )
+
+        print(
+            res.groupby(
+                [
+                    "game_id",
+                    "play_id",
+                    "nfl_id"
+                ]
+            )[
+                "episode_duration"
+            ]
+            .first()
+            .describe()
+        )
 
     return res
 
@@ -352,8 +640,25 @@ def build_dl_episodes(
 def build_te_route_episodes(
     tracking,
     plays,
+    max_seconds=None,
     verbose=True
 ):
+    """
+    Extract TE route-running episodes.
+
+    Parameters
+    ----------
+    tracking : pd.DataFrame
+    plays : pd.DataFrame
+    max_seconds : float or None
+        Truncate episodes to the first N seconds
+        after ball snap.
+    verbose : bool
+
+    Returns
+    -------
+    pd.DataFrame
+    """
 
     te_plays = plays[
         (plays["lined_up_position"] == "TE")
@@ -385,18 +690,40 @@ def build_te_route_episodes(
             start_event="ball_snap",
             end_events=[
                 "pass_forward",
-                "pass_arrived"
-            ]
+                "pass_arrived",
+            ],
+            max_seconds=max_seconds,
         )
 
         if episode is None:
             continue
 
+        duration = (
+            episode["time"].max()
+            - episode["time"].min()
+        )
+
+        if isinstance(
+            duration,
+            pd.Timedelta
+        ):
+            duration = (
+                duration.total_seconds()
+            )
+
+        episode[
+            "episode_duration"
+        ] = duration
+
         episode["role"] = "receiving"
 
-        route = meta["route_ran"].iloc[0]
+        route = (
+            meta["route_ran"]
+            .iloc[0]
+        )
 
         episode["route_ran"] = route
+
         episode["context"] = (
             ROUTE_FAMILY.get(
                 route,
@@ -404,12 +731,48 @@ def build_te_route_episodes(
             )
         )
 
-        episodes.append(episode)
+        episodes.append(
+            episode
+        )
 
-    res = pd.concat(episodes, ignore_index=True)
-    
+    if len(episodes) == 0:
+        return pd.DataFrame()
+
+    res = pd.concat(
+        episodes,
+        ignore_index=True
+    )
+
     if verbose:
-        print(res["context"].value_counts(dropna=False))
+
+        print(
+            "\nContext distribution"
+        )
+
+        print(
+            res["context"]
+            .value_counts(
+                dropna=False
+            )
+        )
+
+        print(
+            "\nEpisode duration summary"
+        )
+
+        print(
+            res.groupby(
+                [
+                    "game_id",
+                    "play_id",
+                    "nfl_id"
+                ]
+            )[
+                "episode_duration"
+            ]
+            .first()
+            .describe()
+        )
 
     return res
 
@@ -421,8 +784,17 @@ def preprocess_nfl_episodes(
     """
     NFL equivalent of preprocess().
 
-    Output:
-        one row per player-context
+    Outputs
+    -------
+    episode_features : pd.DataFrame
+        One row per player-context-game-play.
+
+    context_summary : pd.DataFrame
+        One row per player with:
+
+        - context counts
+        - context ratios
+        - episode duration summaries
     """
 
     if feature_funcs is None:
@@ -449,7 +821,7 @@ def preprocess_nfl_episodes(
             .groupby(group_cols)
             .apply(
                 func,
-                include_groups=False
+                include_groups=False,
             )
             .reset_index()
         )
@@ -466,7 +838,82 @@ def preprocess_nfl_episodes(
             how="inner",
         )
 
-    return result
+    # ----------------------------------
+    # episode durations
+    # ----------------------------------
+
+    duration_df = (
+        episode_df
+        .groupby(group_cols)["episode_duration"]
+        .first()
+        .reset_index()
+    )
+
+    result = result.merge(
+        duration_df,
+        on=group_cols,
+        how="left",
+    )
+
+    # ----------------------------------
+    # context counts
+    # ----------------------------------
+
+    context_counts = (
+        result
+        .groupby(
+            ["nfl_id", "context"]
+        )
+        .size()
+        .unstack(fill_value=0)
+    )
+
+    context_ratios = (
+        context_counts
+        .div(
+            context_counts.sum(axis=1),
+            axis=0,
+        )
+    )
+
+    context_counts.columns = [
+        f"{c}_count"
+        for c in context_counts.columns
+    ]
+
+    context_ratios.columns = [
+        f"{c}_ratio"
+        for c in context_ratios.columns
+    ]
+
+    # ----------------------------------
+    # duration summaries
+    # ----------------------------------
+
+    duration_summary = (
+        result
+        .groupby("nfl_id")[
+            "episode_duration"
+        ]
+        .agg(
+            mean_episode_duration="mean",
+            median_episode_duration="median",
+            std_episode_duration="std",
+            min_episode_duration="min",
+            max_episode_duration="max",
+        )
+    )
+
+    context_summary = pd.concat(
+        [
+            context_counts,
+            context_ratios,
+            duration_summary,
+        ],
+        axis=1,
+    ).reset_index()
+
+    return result, context_summary
 
 
 OM_AGG = {
@@ -610,25 +1057,76 @@ def build_te_blocking_episodes(
 
 def aggregate_nfl_contexts(
     context_df,
+    context_summary=None,
 ):
+    """
+    Aggregate episode-level NFL features into one row per player.
+
+    Parameters
+    ----------
+    context_df : pd.DataFrame
+        Output from preprocess_nfl_episodes()[0].
+        Expected columns include:
+
+        nfl_id
+        context
+        game_id
+        play_id
+
+        plus movement features.
+
+    context_summary : pd.DataFrame or None
+        Optional output from preprocess_nfl_episodes()[1].
+        Contains context ratios/counts and duration statistics.
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per player.
+    """
+
     print(f"Initial shape: {context_df.shape}")
-    
+
+    metadata_cols = {
+        "nfl_id",
+        "context",
+        "game_id",
+        "play_id",
+        "episode_duration",
+    }
+
     feature_cols = [
         c
         for c in context_df.columns
-        if c not in [
-            "nfl_id",
-            "context",
-        ]
+        if c not in metadata_cols
     ]
-    proc_pipe = Pipeline([("impute", tml.DfImputer(strategy="median")),
-                          ('corr_filter', CorrelationFilter(threshold=0.9)),
-                          ])
-    res = proc_pipe.fit_transform(context_df[[c for c in context_df if c not in ["nfl_id", "context"]]])
 
-    feature_cols = res.columns
+    proc_pipe = Pipeline(
+        [
+            (
+                "impute",
+                tml.DfImputer(
+                    strategy="median"
+                )
+            ),
+            (
+                "corr_filter",
+                CorrelationFilter(
+                    threshold=0.9
+                )
+            ),
+        ]
+    )
 
-    print(f"feature cols: {len(feature_cols)}")
+    filtered = proc_pipe.fit_transform(
+        context_df[feature_cols]
+    )
+
+    feature_cols = filtered.columns.tolist()
+
+    print(
+        f"feature cols after filtering: {len(feature_cols)}"
+    )
 
     out = []
 
@@ -650,14 +1148,52 @@ def aggregate_nfl_contexts(
             if len(vals) == 0:
                 continue
 
-            row[f"{feature}_min"] = vals.min()
-            row[f"{feature}_mean"] = vals.mean()
-            row[f"{feature}_max"] = vals.max()
-            row[f"{feature}_std"] = vals.std()
+            row[
+                f"{feature}_min"
+            ] = vals.min()
+
+            row[
+                f"{feature}_mean"
+            ] = vals.mean()
+
+            row[
+                f"{feature}_max"
+            ] = vals.max()
+
+            row[
+                f"{feature}_std"
+            ] = vals.std()
 
         out.append(row)
 
     res = pd.DataFrame(out)
-    res[[c for c in res if "_std" in c]] = res[[c for c in res if "_std" in c]].fillna(0)
+
+    std_cols = [
+        c
+        for c in res.columns
+        if c.endswith("_std")
+    ]
+
+    if len(std_cols):
+        res[std_cols] = (
+            res[std_cols]
+            .fillna(0)
+        )
+
+    # ----------------------------------
+    # merge diagnostic metadata
+    # ----------------------------------
+
+    if context_summary is not None:
+
+        res = res.merge(
+            context_summary,
+            on="nfl_id",
+            how="left"
+        )
+
+    print(
+        f"Final shape: {res.shape}"
+    )
 
     return res
